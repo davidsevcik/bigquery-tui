@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -207,6 +208,53 @@ func TestPreviewFormatsCellsLikeARun(t *testing.T) {
 	}
 	if g, f := grid.Rows[0], full.Rows[0]; strings.Contains(g[0].Text, "\n") || f[0].Text != "one\ntwo" || g[1].Text == f[1].Text {
 		t.Fatalf("the options reach the cells: grid %+v, record %+v", g, f)
+	}
+}
+
+func TestPreviewRawGivesTheNestedSchemaAndTheRowsUnformatted(t *testing.T) {
+	e, eng := synced(t, "proj-a")
+	schema := []bq.Field{
+		{Name: "id", Type: "INTEGER"},
+		{Name: "customer", Type: "RECORD", Fields: []bq.Field{
+			{Name: "name", Type: "STRING"},
+			{Name: "home", Type: "RECORD", Fields: []bq.Field{{Name: "city", Type: "STRING"}}},
+		}},
+		{Name: "items", Type: "RECORD", Mode: "REPEATED", Fields: []bq.Field{{Name: "sku", Type: "STRING"}}},
+	}
+	var rows [][]any
+	for i := range 7 {
+		rows = append(rows, []any{strconv.Itoa(i + 1), map[string]any{"f": []any{}}, []any{}})
+	}
+	e.fake.TableData["proj-a.sales.orders"] = bqtest.TableData{Info: bq.TableInfo{Type: api.TypeTable, Schema: schema}, Rows: rows}
+	e.fake.ListRowsLimit = 3
+	p := api.ObjectPath{Project: "proj-a", Dataset: "sales", Table: "orders"}
+	raw, err := eng.PreviewRaw(ctx, p, 1, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(raw.Schema, schema) {
+		t.Fatalf("the schema keeps its sub-fields: %+v", raw.Schema)
+	}
+	if !reflect.DeepEqual(raw.Rows, rows[1:6]) || raw.StartIndex != 1 || raw.TotalRows != 7 {
+		t.Fatalf("the requested rows as the reader gave them, past short pages: %+v", raw)
+	}
+	page, err := eng.Preview(ctx, p, 1, 5, format.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 5 || page.Rows[0][0].Text != "2" || page.StartIndex != 1 || page.TotalRows != 7 || len(page.Columns) != 3 {
+		t.Fatalf("Preview is the same rows, formatted: %+v", page)
+	}
+	end, err := eng.PreviewRaw(ctx, p, 7, 5)
+	if err != nil || end.Rows == nil || len(end.Rows) != 0 || end.TotalRows != 7 {
+		t.Fatalf("past the end there are no rows and no error: %+v, %v", end, err)
+	}
+	if _, err := eng.PreviewRaw(ctx, api.ObjectPath{Project: "x", Dataset: "y", Table: "z"}, 0, 5); !errors.Is(err, ErrUnknownTable) {
+		t.Fatalf("%v", err)
+	}
+	view := api.ObjectPath{Project: "proj-a", Dataset: "sales", Table: "v_orders"}
+	if _, err := eng.PreviewRaw(ctx, view, 0, 5); !errors.Is(err, bq.ErrNeedsQuery) {
+		t.Fatalf("a view needs a query: %v", err)
 	}
 }
 

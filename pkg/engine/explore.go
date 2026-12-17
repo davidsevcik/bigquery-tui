@@ -234,40 +234,62 @@ func NoSample(t api.TableType) NoSampleReason {
 	return SampleFree
 }
 
-func (e *Engine) Preview(ctx context.Context, p api.ObjectPath, startIndex int64, rows int, o format.Options) (api.PreviewPage, error) {
+type PreviewRawPage struct {
+	Schema     []bq.Field
+	Rows       [][]any
+	StartIndex int64
+	TotalRows  int64
+}
+
+func (e *Engine) PreviewRaw(ctx context.Context, p api.ObjectPath, startIndex int64, rows int) (PreviewRawPage, error) {
 	ref, ok := e.search.Lookup(p)
 	if !ok {
-		return api.PreviewPage{}, ErrUnknownTable
+		return PreviewRawPage{}, ErrUnknownTable
 	}
 	if NoSample(ref.Type) != SampleFree {
-		return api.PreviewPage{}, bq.ErrNeedsQuery
+		return PreviewRawPage{}, bq.ErrNeedsQuery
 	}
 	info, err := e.tableInfo(ctx, ref)
 	if err != nil {
-		return api.PreviewPage{}, err
+		return PreviewRawPage{}, err
 	}
 	if NoSample(info.Type) != SampleFree {
-		return api.PreviewPage{}, bq.ErrNeedsQuery
+		return PreviewRawPage{}, bq.ErrNeedsQuery
 	}
 	tp, err := e.tables(ctx)
 	if err != nil {
-		return api.PreviewPage{}, err
+		return PreviewRawPage{}, err
 	}
 	tr := bq.TableRef{Project: ref.Path.Project, Dataset: ref.Path.Dataset, Table: ref.Path.Table}
-	page := api.PreviewPage{Columns: format.Columns(info.Schema), StartIndex: startIndex, Rows: [][]api.Cell{}}
+	page := PreviewRawPage{Schema: info.Schema, StartIndex: startIndex, Rows: [][]any{}}
 	for next := startIndex; len(page.Rows) < rows; {
 		raw, err := tp.ListRows(ctx, tr, next, rows-len(page.Rows))
 		if err != nil {
-			return api.PreviewPage{}, err
+			return PreviewRawPage{}, err
 		}
 		page.TotalRows = raw.TotalRows
-		for _, r := range raw.Rows {
-			page.Rows = append(page.Rows, format.Row(info.Schema, r, o))
-		}
+		page.Rows = append(page.Rows, raw.Rows...)
 		next += int64(len(raw.Rows))
 		if len(raw.Rows) == 0 || next >= raw.TotalRows {
 			break
 		}
+	}
+	return page, nil
+}
+
+func (e *Engine) Preview(ctx context.Context, p api.ObjectPath, startIndex int64, rows int, o format.Options) (api.PreviewPage, error) {
+	raw, err := e.PreviewRaw(ctx, p, startIndex, rows)
+	if err != nil {
+		return api.PreviewPage{}, err
+	}
+	page := api.PreviewPage{
+		Columns:    format.Columns(raw.Schema),
+		Rows:       make([][]api.Cell, 0, len(raw.Rows)),
+		StartIndex: raw.StartIndex,
+		TotalRows:  raw.TotalRows,
+	}
+	for _, r := range raw.Rows {
+		page.Rows = append(page.Rows, format.Row(raw.Schema, r, o))
 	}
 	return page, nil
 }
