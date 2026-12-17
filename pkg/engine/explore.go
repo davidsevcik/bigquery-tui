@@ -234,38 +234,38 @@ func NoSample(t api.TableType) NoSampleReason {
 	return SampleFree
 }
 
-type RawPreview struct {
+type PreviewRawPage struct {
 	Schema     []bq.Field
 	Rows       [][]any
 	StartIndex int64
 	TotalRows  int64
 }
 
-func (e *Engine) PreviewRaw(ctx context.Context, p api.ObjectPath, startIndex int64, rows int) (RawPreview, error) {
+func (e *Engine) PreviewRaw(ctx context.Context, p api.ObjectPath, startIndex int64, rows int) (PreviewRawPage, error) {
 	ref, ok := e.search.Lookup(p)
 	if !ok {
-		return RawPreview{}, ErrUnknownTable
+		return PreviewRawPage{}, ErrUnknownTable
 	}
 	if NoSample(ref.Type) != SampleFree {
-		return RawPreview{}, bq.ErrNeedsQuery
+		return PreviewRawPage{}, bq.ErrNeedsQuery
 	}
 	info, err := e.tableInfo(ctx, ref)
 	if err != nil {
-		return RawPreview{}, err
+		return PreviewRawPage{}, err
 	}
 	if NoSample(info.Type) != SampleFree {
-		return RawPreview{}, bq.ErrNeedsQuery
+		return PreviewRawPage{}, bq.ErrNeedsQuery
 	}
 	tp, err := e.tables(ctx)
 	if err != nil {
-		return RawPreview{}, err
+		return PreviewRawPage{}, err
 	}
 	tr := bq.TableRef{Project: ref.Path.Project, Dataset: ref.Path.Dataset, Table: ref.Path.Table}
-	page := RawPreview{Schema: info.Schema, StartIndex: startIndex, Rows: [][]any{}}
+	page := PreviewRawPage{Schema: info.Schema, StartIndex: startIndex, Rows: [][]any{}}
 	for next := startIndex; len(page.Rows) < rows; {
 		raw, err := tp.ListRows(ctx, tr, next, rows-len(page.Rows))
 		if err != nil {
-			return RawPreview{}, err
+			return PreviewRawPage{}, err
 		}
 		page.TotalRows = raw.TotalRows
 		page.Rows = append(page.Rows, raw.Rows...)
